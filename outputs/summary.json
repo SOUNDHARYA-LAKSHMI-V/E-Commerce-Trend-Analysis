@@ -87,12 +87,12 @@
     "4": "At Risk / Inactive Customers"
   },
   "insights": [
-    "'High Value Customers' make up 44.0% of customers but drive 70.8% of revenue \u2014 prioritize retention (loyalty perks, early access) for this group.",
-    "'At Risk / Inactive Customers' have an average recency of 248 days since last purchase. Recommend win-back email/SMS campaigns with targeted discounts before they churn permanently.",
-    "'Electronics' is the top revenue-generating category \u2014 ensure sufficient inventory and feature it in homepage promotions and paid campaigns.",
-    "Revenue peaked in 2025-10 (37,760,706) likely driven by festive/seasonal demand, while 2024-02 was the slowest (16,519,948). Plan inventory and marketing spend around this seasonality.",
-    "Overall return rate is 8.3%. Investigate top-returned categories/products to reduce reverse-logistics costs and improve product-page accuracy.",
-    "Price Sensitive Customers respond strongly to discounts \u2014 target them with coupon codes and flash sales rather than full-price promotions to improve conversion without eroding margin elsewhere.",
-    "Personalize marketing using the 7-feature RFM + behavioral segmentation model: match campaign messaging, channel, and offer type to each segment's actual behavior instead of a one-size-fits-all blast."
+    "High Value Customers is the main revenue engine, contributing 70.8% of revenue from 44.0% of customers.",
+    "At Risk / Inactive Customers shows the weakest retention posture, with 248 average days since last purchase and 10.0% return rate.",
+    "Revenue peaked in 2025-10, suggesting the strongest conversion window for campaigns and inventory planning.",
+    "Revenue dipped in 2024-02, so promotion timing and demand forecasting should be reviewed around that period.",
+    "Electronics is the leading category by revenue, making it the best candidate for cross-sell expansion and stock prioritization.",
+    "Average order value is 14037.74, which supports a targeted upsell strategy for high-intent buyers.",
+    "Overall returns are 8.3%, so product quality and delivery expectations should be reviewed for the highest-risk cohorts."
   ]
 }

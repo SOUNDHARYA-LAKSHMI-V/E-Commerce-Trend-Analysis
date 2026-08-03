@@ -22,11 +22,71 @@ from sklearn.metrics import silhouette_score
 import json
 import os
 
-DATA_DIR = "data"
-OUT_DIR = "outputs"
+try:
+    from google import genai
+    from google.genai import types
+    from pydantic import BaseModel, Field
+    from typing import List
+
+    class AIPipelineInsights(BaseModel):
+        insights: List[str] = Field(description="A list of 7 high-level business insights and recommendations based on the overall data.")
+    HAS_GENAI = True
+except ImportError:
+    HAS_GENAI = False
+
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+OUT_DIR = os.path.join(BASE_DIR, "outputs")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 pd.set_option("display.width", 120)
+
+
+def build_fallback_insights(eda_summary, segment_summary, monthly_trend, high_value_row, at_risk_row, top_cat_name, best_month, worst_month):
+    fallback = []
+    if not segment_summary.empty:
+        top_segment = segment_summary.sort_values("avg_monetary", ascending=False).iloc[0]
+        at_risk_segment = segment_summary[segment_summary["segment"] == "At Risk / Inactive Customers"]
+        if not at_risk_segment.empty:
+            at_risk_row = at_risk_segment.iloc[0]
+        else:
+            at_risk_row = segment_summary.iloc[0]
+
+        fallback.append(
+            f"{top_segment['segment']} is the main revenue engine, contributing {top_segment['pct_of_revenue']:.1f}% of revenue from {top_segment['pct_of_customers']:.1f}% of customers."
+        )
+        fallback.append(
+            f"{at_risk_row['segment']} shows the weakest retention posture, with {at_risk_row['avg_recency_days']:.0f} average days since last purchase and {at_risk_row['return_rate']:.1%} return rate."
+        )
+    else:
+        fallback.append("The current customer base is concentrated in a small number of high-value segments.")
+        fallback.append("Retention risk is highest among the least active customers and should be prioritized with reactivation offers.")
+
+    if monthly_trend is not None and not monthly_trend.empty:
+        best_month_name = best_month.get("year_month") if isinstance(best_month, dict) else best_month["year_month"]
+        worst_month_name = worst_month.get("year_month") if isinstance(worst_month, dict) else worst_month["year_month"]
+        fallback.append(
+            f"Revenue peaked in {best_month_name}, suggesting the strongest conversion window for campaigns and inventory planning."
+        )
+        fallback.append(
+            f"Revenue dipped in {worst_month_name}, so promotion timing and demand forecasting should be reviewed around that period."
+        )
+    else:
+        fallback.append("Revenue seasonality should be tracked closely to avoid overstocking during weaker months.")
+        fallback.append("A lighter promotional cadence may help protect margins when demand softens.")
+
+    fallback.append(
+        f"{top_cat_name} is the leading category by revenue, making it the best candidate for cross-sell expansion and stock prioritization."
+    )
+    fallback.append(
+        f"Average order value is {eda_summary['avg_order_value']:.2f}, which supports a targeted upsell strategy for high-intent buyers."
+    )
+    fallback.append(
+        f"Overall returns are {eda_summary['return_rate_overall']:.1%}, so product quality and delivery expectations should be reviewed for the highest-risk cohorts."
+    )
+
+    return fallback[:7]
 
 # ===========================================================================
 # STEP 1: DATA COLLECTION (load + merge)
@@ -352,30 +412,99 @@ top_cat_name = list(top_category.keys())[0]
 best_month = monthly_trend.loc[monthly_trend["revenue"].idxmax()]
 worst_month = monthly_trend.loc[monthly_trend["revenue"].idxmin()]
 
-insights = [
-    f"'{high_value_row['segment']}' make up {high_value_row['pct_of_customers']}% of customers but drive "
-    f"{high_value_row['pct_of_revenue']}% of revenue — prioritize retention (loyalty perks, early access) for this group.",
+insights = []
+api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 
-    f"'At Risk / Inactive Customers' have an average recency of "
-    f"{float(at_risk_row['avg_recency_days'].iloc[0]) if len(at_risk_row) else 0:.0f} days since last purchase. "
-    f"Recommend win-back email/SMS campaigns with targeted discounts before they churn permanently.",
+if not api_key:
+    print("No Gemini API key detected; using built-in fallback insights.")
+    insights = build_fallback_insights(
+        eda_summary,
+        segment_summary,
+        monthly_trend,
+        high_value_row,
+        at_risk_row,
+        top_cat_name,
+        best_month,
+        worst_month,
+    )
+elif HAS_GENAI:
+    try:
+        print("Generating AI-based business insights using Gemini 2.5...")
+        client = genai.Client(api_key=api_key)
+        pipeline_summary_data = {
+            "overall_kpis": {
+                "total_revenue": eda_summary["total_revenue"],
+                "total_orders": eda_summary["total_orders"],
+                "total_customers": eda_summary["total_customers"],
+                "avg_order_value": eda_summary["avg_order_value"],
+                "return_rate_overall": eda_summary["return_rate_overall"],
+            },
+            "revenue_by_category": eda_summary["revenue_by_category"],
+            "orders_by_weekday": eda_summary["orders_by_weekday"],
+            "rfm_stats": eda_summary["rfm_stats"],
+            "segments": segment_summary.to_dict(orient="records") if 'segment_summary' in locals() and not segment_summary.empty else [],
+            "monthly_revenue_trend": monthly_trend[["year_month", "revenue", "orders"]].to_dict(orient="records") if 'monthly_trend' in locals() and not monthly_trend.empty else []
+        }
 
-    f"'{top_cat_name}' is the top revenue-generating category — ensure sufficient inventory and feature it in "
-    f"homepage promotions and paid campaigns.",
+        prompt = f"""
+Analyze the following overall statistics from our e-commerce analytics pipeline:
+{json.dumps(pipeline_summary_data, default=str)}
 
-    f"Revenue peaked in {best_month['year_month']} ({best_month['revenue']:,.0f}) likely driven by festive/seasonal "
-    f"demand, while {worst_month['year_month']} was the slowest ({worst_month['revenue']:,.0f}). Plan inventory and "
-    f"marketing spend around this seasonality.",
+Your task is to provide 7 expert, high-level business insights and recommendations.
+Each insight must be concise, professional, data-driven, and refer to actual metrics (specific segments, category names, revenue, return rates, months, etc.).
+Do not use generic descriptions.
 
-    f"Overall return rate is {eda_summary['return_rate_overall']:.1%}. Investigate top-returned categories/products "
-    f"to reduce reverse-logistics costs and improve product-page accuracy.",
+Format your response strictly matching the requested JSON schema.
+"""
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=AIPipelineInsights,
+                temperature=0.2,
+            ),
+        )
+        insights_data = json.loads(response.text)
+        insights = insights_data.get("insights", [])
+    except Exception as e:
+        print(f"Error generating insights via Gemini API: {e}.")
+        insights = build_fallback_insights(
+            eda_summary,
+            segment_summary,
+            monthly_trend,
+            high_value_row,
+            at_risk_row,
+            top_cat_name,
+            best_month,
+            worst_month,
+        )
+else:
+    print("google-genai SDK or pydantic is not installed; using built-in fallback insights.")
+    insights = build_fallback_insights(
+        eda_summary,
+        segment_summary,
+        monthly_trend,
+        high_value_row,
+        at_risk_row,
+        top_cat_name,
+        best_month,
+        worst_month,
+    )
 
-    "Price Sensitive Customers respond strongly to discounts — target them with coupon codes and flash sales rather "
-    "than full-price promotions to improve conversion without eroding margin elsewhere.",
+if not insights:
+    insights = build_fallback_insights(
+        eda_summary,
+        segment_summary,
+        monthly_trend,
+        high_value_row,
+        at_risk_row,
+        top_cat_name,
+        best_month,
+        worst_month,
+    )
 
-    f"Personalize marketing using the {len(cluster_features)}-feature RFM + behavioral segmentation model: "
-    "match campaign messaging, channel, and offer type to each segment's actual behavior instead of a one-size-fits-all blast.",
-]
+
 
 with open(f"{OUT_DIR}/business_insights.json", "w") as f:
     json.dump(insights, f, indent=2)
